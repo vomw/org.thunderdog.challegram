@@ -51,22 +51,38 @@ jobs:
           java-version: '25'
           cache: gradle
 
-      - name: Set up Android command-line tools
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK, Build Tools, NDK, and CMake versions from the repository
+      - name: Install Android command-line tools, SDK, Build Tools, NDK, and CMake
         shell: bash
         run: |
           set -euo pipefail
 
-          ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          test -n "$ANDROID_SDK_ROOT" || {
-            echo 'Android SDK path was not exported by setup-android' >&2
-            exit 1
-          }
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          # Do not use android-actions/setup-android here. Its setup path can
+          # invoke `sdkmanager tools`, but `tools` is no longer a valid SDK
+          # package and causes the hosted runner setup to fail.
+          ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          CMDLINE_TOOLS_VERSION="$(sed -n 's/^version.cmdline_tools=//p' version.properties)"
+          CMDLINE_TOOLS_DIR="$ANDROID_SDK_ROOT/cmdline-tools/latest"
+          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
 
-          sdkmanager --version
+          if [ ! -x "$CMDLINE_TOOLS_DIR/bin/sdkmanager" ]; then
+            tmp_dir="$(mktemp -d)"
+            trap 'rm -rf "$tmp_dir"' EXIT
+            wget --quiet --output-document "$tmp_dir/commandline-tools.zip" \
+              "https://dl.google.com/android/repository/commandlinetools-linux-${CMDLINE_TOOLS_VERSION}_latest.zip"
+            unzip -q "$tmp_dir/commandline-tools.zip" -d "$tmp_dir"
+            rm -rf "$CMDLINE_TOOLS_DIR"
+            mv "$tmp_dir/cmdline-tools" "$CMDLINE_TOOLS_DIR"
+          fi
+
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          {
+            echo "$CMDLINE_TOOLS_DIR/bin"
+            echo "$ANDROID_SDK_ROOT/platform-tools"
+          } >> "$GITHUB_PATH"
+
+          SDKMANAGER="$CMDLINE_TOOLS_DIR/bin/sdkmanager"
+          "$SDKMANAGER" --version
           BUILD_TOOLS_VERSION="$(sed -n 's/^version.build_tools=//p' version.properties)"
           SDK_PACKAGE="$(sed -n 's/^version.sdk_package=//p' version.properties)"
           CMAKE_VERSION="$(sed -n 's/^version.cmake=//p' version.properties)"
@@ -81,8 +97,8 @@ jobs:
             echo "NDK_LEGACY=$NDK_LEGACY"
           } >> "$GITHUB_ENV"
 
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager \
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null
+          "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" \
             "platforms;$SDK_PACKAGE" \
             "platform-tools" \
             "build-tools;$BUILD_TOOLS_VERSION" \

@@ -97,7 +97,13 @@ jobs:
             echo "NDK_LEGACY=$NDK_LEGACY"
           } >> "$GITHUB_ENV"
 
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null
+          # sdkmanager exits after receiving the required answers, so `yes`
+          # normally receives SIGPIPE. With pipefail enabled that benign
+          # SIGPIPE must not mask the sdkmanager exit status.
+          yes 2>/dev/null | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null || {
+            sdkmanager_status="${PIPESTATUS[1]}"
+            test "$sdkmanager_status" -eq 0
+          }
           "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" \
             "platforms;$SDK_PACKAGE" \
             "platform-tools" \

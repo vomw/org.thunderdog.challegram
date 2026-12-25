@@ -220,6 +220,12 @@ jobs:
           APKANALYZER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
           APKSIGNER="$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS_VERSION/apksigner"
           ABI='${{ matrix.abi }}'
+          # Gradle's Abi.toDisplayName() renders x86_64 as x64 in the APK
+          # filename. Keep the canonical ABI name for the uploaded artifact.
+          OUTPUT_ABI="$ABI"
+          if [ "$ABI" = 'x86_64' ]; then
+            OUTPUT_ABI='x64'
+          fi
 
           test -x "$APKANALYZER"
           test -x "$APKSIGNER"
@@ -229,7 +235,7 @@ jobs:
             find "$GITHUB_WORKSPACE/app/build/outputs" -maxdepth 4 -type f -print 2>/dev/null || true
             exit 1
           }
-          apk="$(find "$APK_ROOT" -type f -name "*-${ABI}.apk" -print -quit)"
+          apk="$(find "$APK_ROOT" -type f -name "*-${OUTPUT_ABI}.apk" -print -quit)"
           test -n "$apk" || {
             echo "No exact ABI APK found for $ABI under $APK_ROOT" >&2
             find "$APK_ROOT" -type f -name '*.apk' -print >&2
@@ -240,7 +246,7 @@ jobs:
           app_id="$("$APKANALYZER" manifest application-id "$apk")"
           version_name="$("$APKANALYZER" manifest version-name "$apk")"
           version_code="$("$APKANALYZER" manifest version-code "$apk")"
-          version_name="${version_name%-${ABI}}"
+          version_name="${version_name%-${OUTPUT_ABI}}"
           destination="dist/${app_id}-${version_name}-${version_code}-${ABI}.apk"
           cp "$apk" "$destination"
           echo "Created $destination"

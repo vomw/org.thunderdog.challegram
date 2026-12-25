@@ -9,16 +9,18 @@ on:
 permissions:
   contents: read
 
-env:
-  # These are the four ABIs declared by buildSrc/src/main/kotlin/Config.kt.
-  ANDROID_ABIS: 'arm64-v8a armeabi-v7a x86_64 x86'
-
 jobs:
   build-release-apks:
+    name: Build ${{ matrix.abi }} release APK
     runs-on: ubuntu-24.04
     # This project compiles several large native libraries four times. The
     # hosted runner can need more than two hours before packaging the APKs.
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        # These are the four ABIs declared by buildSrc/src/main/kotlin/Config.kt.
+        abi: [arm64-v8a, armeabi-v7a, x86_64, x86]
 
     steps:
       - name: Check out repository, submodules, and Git LFS objects
@@ -196,7 +198,15 @@ jobs:
           echo "Runner CPUs: $(nproc)"
           free -h
           df -h "$GITHUB_WORKSPACE"
-          ./gradlew --no-daemon --stacktrace --profile :app:assembleLatestRelease -Pabi=all
+          # Keep producing runner output while native compilation is active.
+          # This also makes a stalled build distinguishable from a dead runner.
+          ./gradlew --no-daemon --stacktrace --profile :app:assembleLatestRelease -Pabi='${{ matrix.abi }}' &
+          gradle_pid=$!
+          while kill -0 "$gradle_pid" 2>/dev/null; do
+            echo "Gradle is still building ABI ${{ matrix.abi }}..."
+            sleep 60
+          done
+          wait "$gradle_pid"
 
       - name: Verify signatures and rename APKs
         shell: bash
@@ -206,34 +216,31 @@ jobs:
           APK_DIR="$GITHUB_WORKSPACE/app/build/outputs/apk/latestRelease"
           APKANALYZER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
           APKSIGNER="$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS_VERSION/apksigner"
+          ABI='${{ matrix.abi }}'
 
           test -x "$APKANALYZER"
           test -x "$APKSIGNER"
 
-          for abi in $ANDROID_ABIS; do
-            apk="$(find "$APK_DIR" -maxdepth 1 -type f -name "*-${abi}.apk" -print -quit)"
-            test -n "$apk" || {
-              echo "No exact ABI APK found for $abi in $APK_DIR" >&2
-              find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' -print >&2
-              exit 1
-            }
+          apk="$(find "$APK_DIR" -maxdepth 1 -type f -name "*-${ABI}.apk" -print -quit)"
+          test -n "$apk" || {
+            echo "No exact ABI APK found for $ABI in $APK_DIR" >&2
+            find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' -print >&2
+            exit 1
+          }
 
-            "$APKSIGNER" verify --verbose "$apk"
-            app_id="$("$APKANALYZER" manifest application-id "$apk")"
-            version_name="$("$APKANALYZER" manifest version-name "$apk")"
-            version_code="$("$APKANALYZER" manifest version-code "$apk")"
-            version_name="${version_name%-${abi}}"
-            destination="dist/${app_id}-${version_name}-${version_code}-${abi}.apk"
-            cp "$apk" "$destination"
-            echo "Created $destination"
-          done
-
-          test "$(find dist -maxdepth 1 -type f -name '*.apk' | wc -l)" -eq 4
+          "$APKSIGNER" verify --verbose "$apk"
+          app_id="$("$APKANALYZER" manifest application-id "$apk")"
+          version_name="$("$APKANALYZER" manifest version-name "$apk")"
+          version_code="$("$APKANALYZER" manifest version-code "$apk")"
+          version_name="${version_name%-${ABI}}"
+          destination="dist/${app_id}-${version_name}-${version_code}-${ABI}.apk"
+          cp "$apk" "$destination"
+          echo "Created $destination"
 
       - name: Upload signed APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: android-release-apks
+          name: android-release-apk-${{ matrix.abi }}
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 14

@@ -3,8 +3,8 @@ name: Signed Android release APKs
 on:
   workflow_dispatch:
   push:
-    tags:
-      - 'v*'
+    # tags:
+    #   - 'v*'
 
 permissions:
   contents: read

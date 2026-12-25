@@ -213,7 +213,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          APK_DIR="$GITHUB_WORKSPACE/app/build/outputs/apk/latestRelease"
+          # AGP stores this flavor/build type under outputs/apk/latest/release
+          # (not outputs/apk/latestRelease). Search below the stable APK root
+          # because the exact subdirectory is AGP-version-dependent.
+          APK_ROOT="$GITHUB_WORKSPACE/app/build/outputs/apk"
           APKANALYZER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
           APKSIGNER="$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS_VERSION/apksigner"
           ABI='${{ matrix.abi }}'
@@ -221,10 +224,15 @@ jobs:
           test -x "$APKANALYZER"
           test -x "$APKSIGNER"
 
-          apk="$(find "$APK_DIR" -maxdepth 1 -type f -name "*-${ABI}.apk" -print -quit)"
+          test -d "$APK_ROOT" || {
+            echo "APK output root does not exist: $APK_ROOT" >&2
+            find "$GITHUB_WORKSPACE/app/build/outputs" -maxdepth 4 -type f -print 2>/dev/null || true
+            exit 1
+          }
+          apk="$(find "$APK_ROOT" -type f -name "*-${ABI}.apk" -print -quit)"
           test -n "$apk" || {
-            echo "No exact ABI APK found for $ABI in $APK_DIR" >&2
-            find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' -print >&2
+            echo "No exact ABI APK found for $ABI under $APK_ROOT" >&2
+            find "$APK_ROOT" -type f -name '*.apk' -print >&2
             exit 1
           }
 

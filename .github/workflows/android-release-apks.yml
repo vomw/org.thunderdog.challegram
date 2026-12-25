@@ -16,7 +16,9 @@ env:
 jobs:
   build-release-apks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # This project compiles several large native libraries four times. The
+    # hosted runner can need more than two hours before packaging the APKs.
+    timeout-minutes: 240
 
     steps:
       - name: Check out repository, submodules, and Git LFS objects
@@ -191,7 +193,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon --stacktrace :app:assembleLatestRelease -Pabi=all
+          echo "Runner CPUs: $(nproc)"
+          free -h
+          df -h "$GITHUB_WORKSPACE"
+          ./gradlew --no-daemon --stacktrace --profile :app:assembleLatestRelease -Pabi=all
 
       - name: Verify signatures and rename APKs
         shell: bash

@@ -2,9 +2,15 @@ name: Signed Android release APKs
 
 on:
   workflow_dispatch:
-  push:
-    # tags:
-    #   - 'v*'
+    inputs:
+      fork_app_id:
+        description: 'New Android application ID, for example com.example.telegramx.fork'
+        required: true
+        type: string
+      fork_app_label:
+        description: 'New launcher/app label, for example Telegram X Fork'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -146,25 +152,25 @@ jobs:
           test -s "$GITHUB_WORKSPACE/release.keystore"
           chmod 600 "$GITHUB_WORKSPACE/release.keystore"
 
-      - name: Create CI-only Gradle properties
+      - name: Create CI-only Gradle properties and configure the fork
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          FORK_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.FORK_GOOGLE_SERVICES_JSON_BASE64 }}
+          FORK_APP_ID: ${{ inputs.fork_app_id }}
+          FORK_APP_LABEL: ${{ inputs.fork_app_label }}
         shell: bash
         run: |
           set -euo pipefail
-          for name in TELEGRAM_API_ID TELEGRAM_API_HASH KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+          for name in TELEGRAM_API_ID TELEGRAM_API_HASH KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD FORK_GOOGLE_SERVICES_JSON_BASE64 FORK_APP_ID FORK_APP_LABEL; do
             test -n "${!name}" || {
               echo "Missing required secret: $name" >&2
               exit 1
             }
           done
-
-          APP_ID='org.thunderdog.challegram'
-          test "$(python3 -c 'import json,sys; print(json.load(open("app/google-services.json"))["client"][0]["client_info"]["android_client_info"]["package_name"])')" = "$APP_ID"
 
           # properties.gradle.kts requires these values in local.properties;
           # the files exist only in the ephemeral Actions workspace.
@@ -172,9 +178,9 @@ jobs:
             printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT"
             printf 'rust.dir=%s\n' "$RUST_DIR"
             printf 'keystore.file=%s\n' "$GITHUB_WORKSPACE/release.keystore"
-            printf 'app.id=%s\n' "$APP_ID"
+            printf 'app.id=org.thunderdog.challegram\n'
             printf 'app.name=Telegram X\n'
-            printf 'app.file=%s\n' "$APP_ID"
+            printf 'app.file=org.thunderdog.challegram\n'
             printf 'app.download_url=https://telegram.org/dlx\n'
             printf 'telegram.api_id=%s\n' "$TELEGRAM_API_ID"
             printf 'telegram.api_hash=%s\n' "$TELEGRAM_API_HASH"
@@ -191,6 +197,14 @@ jobs:
           # Put the remaining signing fields beside the key and point Gradle at it.
           sed -i "s#^keystore.file=.*#keystore.file=$GITHUB_WORKSPACE/release-keystore.properties#" local.properties
           chmod 600 local.properties release-keystore.properties
+          printf '%s' "$FORK_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > fork-google-services.json
+          test -s fork-google-services.json
+          python3 .github/scripts/create_fork.py \
+            --source-root "$GITHUB_WORKSPACE" \
+            --properties local.properties \
+            --app-id "$FORK_APP_ID" \
+            --app-label "$FORK_APP_LABEL" \
+            --google-services-file fork-google-services.json
 
       - name: Build signed latest release APKs for every ABI
         shell: bash
@@ -210,6 +224,8 @@ jobs:
           wait "$gradle_pid"
 
       - name: Verify signatures and rename APKs
+        env:
+          EXPECTED_APP_ID: ${{ inputs.fork_app_id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -248,6 +264,10 @@ jobs:
           version_name="$("$APKANALYZER" manifest version-name "$apk")"
           version_code="$("$APKANALYZER" manifest version-code "$apk")"
           version_name="${version_name%-${OUTPUT_ABI}}"
+          test "$app_id" = "$EXPECTED_APP_ID" || {
+            echo "APK application ID is $app_id, expected fork ID $EXPECTED_APP_ID" >&2
+            exit 1
+          }
           destination="dist/${app_id}-${version_name}-${version_code}-${ABI}.apk"
           cp "$apk" "$destination"
           echo "Created $destination"

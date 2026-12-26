@@ -26,8 +26,8 @@ jobs:
       fail-fast: false
       matrix:
         # These are the four ABIs declared by buildSrc/src/main/kotlin/Config.kt.
-        # abi: [arm64-v8a, armeabi-v7a, x86_64, x86]
-        abi: [arm64-v8a]
+        abi: [armeabi-v7a, x86_64, x86]
+        # abi: [arm64-v8a]
 
     steps:
       - name: Check out repository, submodules, and Git LFS objects
